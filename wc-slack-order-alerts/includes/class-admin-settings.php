@@ -1,6 +1,6 @@
 <?php
 /**
- * WooCommerce → Slack Alerts settings screen and AJAX connection test.
+ * WooCommerce → Slack Alerts settings screen and AJAX connection tests.
  *
  * @package WC_Slack_Order_Alerts
  */
@@ -10,16 +10,23 @@ namespace WCSOA;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Registers the settings page, sanitizes input, and powers the live bot test.
+ * Registers the settings page, sanitizes input, and powers the live bot tests.
  */
 final class Admin_Settings {
 
 	/**
-	 * Slack notifier used to post test messages.
+	 * Shared Slack transport client.
 	 *
-	 * @var Slack_Notifier
+	 * @var WC_Slack_Client
 	 */
-	private Slack_Notifier $notifier;
+	private WC_Slack_Client $client;
+
+	/**
+	 * Product request notifier used for its test payload.
+	 *
+	 * @var WC_Slack_Product_Request_Notifier
+	 */
+	private WC_Slack_Product_Request_Notifier $product_notifier;
 
 	/**
 	 * Settings API option group.
@@ -45,10 +52,12 @@ final class Admin_Settings {
 	/**
 	 * Constructor.
 	 *
-	 * @param Slack_Notifier $notifier Slack notifier instance.
+	 * @param WC_Slack_Client                    $client           Shared Slack client.
+	 * @param WC_Slack_Product_Request_Notifier  $product_notifier Product request notifier.
 	 */
-	public function __construct( Slack_Notifier $notifier ) {
-		$this->notifier = $notifier;
+	public function __construct( WC_Slack_Client $client, WC_Slack_Product_Request_Notifier $product_notifier ) {
+		$this->client           = $client;
+		$this->product_notifier = $product_notifier;
 	}
 
 	/**
@@ -61,6 +70,7 @@ final class Admin_Settings {
 		add_action( 'admin_init', array( $this, 'register_settings' ) );
 		add_action( 'admin_footer', array( $this, 'print_test_script' ) );
 		add_action( 'wp_ajax_wcsoa_send_test', array( $this, 'ajax_send_test' ) );
+		add_action( 'wp_ajax_wcsoa_send_pr_test', array( $this, 'ajax_send_pr_test' ) );
 	}
 
 	/**
@@ -80,7 +90,7 @@ final class Admin_Settings {
 	}
 
 	/**
-	 * Register the option, settings section, and fields.
+	 * Register the option, settings sections, and fields.
 	 *
 	 * @return void
 	 */
@@ -126,10 +136,49 @@ final class Admin_Settings {
 			$this->page_slug,
 			'wcsoa_general'
 		);
+
+		add_settings_section(
+			'wcsoa_product_requests',
+			__( 'Product Request Notifications', 'wc-slack-order-alerts' ),
+			array( $this, 'render_pr_section_description' ),
+			$this->page_slug
+		);
+
+		add_settings_field(
+			'wcsoa_pr_enable',
+			__( 'Enable Product Requests', 'wc-slack-order-alerts' ),
+			array( $this, 'render_pr_enable_field' ),
+			$this->page_slug,
+			'wcsoa_product_requests'
+		);
+
+		add_settings_field(
+			'wcsoa_pr_mode',
+			__( 'Delivery Mode', 'wc-slack-order-alerts' ),
+			array( $this, 'render_pr_mode_field' ),
+			$this->page_slug,
+			'wcsoa_product_requests'
+		);
+
+		add_settings_field(
+			'wcsoa_pr_channels',
+			__( 'Product Request Channel ID(s)', 'wc-slack-order-alerts' ),
+			array( $this, 'render_pr_channels_field' ),
+			$this->page_slug,
+			'wcsoa_product_requests'
+		);
+
+		add_settings_field(
+			'wcsoa_pr_target',
+			__( 'Fallback Channel ID', 'wc-slack-order-alerts' ),
+			array( $this, 'render_pr_target_field' ),
+			$this->page_slug,
+			'wcsoa_product_requests'
+		);
 	}
 
 	/**
-	 * Render the settings section description.
+	 * Render the order-alert settings section description.
 	 *
 	 * @return void
 	 */
@@ -140,7 +189,7 @@ final class Admin_Settings {
 	}
 
 	/**
-	 * Render the enable checkbox.
+	 * Render the order-alert enable checkbox.
 	 *
 	 * @return void
 	 */
@@ -172,7 +221,7 @@ final class Admin_Settings {
 	}
 
 	/**
-	 * Render the channel IDs textarea.
+	 * Render the order-alert channel IDs textarea.
 	 *
 	 * @return void
 	 */
@@ -183,6 +232,84 @@ final class Admin_Settings {
 		<textarea id="wcsoa_channels" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[channels]" rows="5" cols="50" class="large-text code"><?php echo esc_textarea( $channels ); ?></textarea>
 		<p class="description">
 			<?php esc_html_e( 'Enter one Slack Channel ID per line (for example C0123456789). Every listed channel receives the same alert.', 'wc-slack-order-alerts' ); ?>
+		</p>
+		<?php
+	}
+
+	/**
+	 * Render the product request settings section description.
+	 *
+	 * @return void
+	 */
+	public function render_pr_section_description(): void {
+		echo '<p>';
+		echo esc_html__( 'Broadcast product requests submitted through Contact Form 7, WPForms, Gravity Forms, Fluent Forms, Elementor Forms, a custom action, AJAX, or REST. Only submissions that include a product field are forwarded, so ordinary contact forms are ignored.', 'wc-slack-order-alerts' );
+		echo '</p>';
+	}
+
+	/**
+	 * Render the product request enable checkbox.
+	 *
+	 * @return void
+	 */
+	public function render_pr_enable_field(): void {
+		$settings = $this->get_settings();
+		$checked  = isset( $settings['pr_enable'] ) && 'yes' === $settings['pr_enable'];
+		?>
+		<label for="wcsoa_pr_enable">
+			<input type="checkbox" id="wcsoa_pr_enable" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[pr_enable]" value="yes" <?php checked( $checked ); ?> />
+			<?php esc_html_e( 'Send a Slack alert whenever a product request is submitted.', 'wc-slack-order-alerts' ); ?>
+		</label>
+		<?php
+	}
+
+	/**
+	 * Render the product request delivery mode selector.
+	 *
+	 * @return void
+	 */
+	public function render_pr_mode_field(): void {
+		$settings = $this->get_settings();
+		$mode     = isset( $settings['pr_mode'] ) ? (string) $settings['pr_mode'] : 'auto';
+		?>
+		<select id="wcsoa_pr_mode" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[pr_mode]">
+			<option value="auto" <?php selected( $mode, 'auto' ); ?>><?php esc_html_e( 'Same channels as order alerts', 'wc-slack-order-alerts' ); ?></option>
+			<option value="custom" <?php selected( $mode, 'custom' ); ?>><?php esc_html_e( 'Dedicated product request channels', 'wc-slack-order-alerts' ); ?></option>
+		</select>
+		<p class="description">
+			<?php esc_html_e( 'Choose "Same channels" to reuse the order alert channels, or "Dedicated" to use the product request channels below.', 'wc-slack-order-alerts' ); ?>
+		</p>
+		<?php
+	}
+
+	/**
+	 * Render the dedicated product request channel IDs textarea.
+	 *
+	 * @return void
+	 */
+	public function render_pr_channels_field(): void {
+		$settings = $this->get_settings();
+		$channels = isset( $settings['pr_channels'] ) ? (string) $settings['pr_channels'] : '';
+		?>
+		<textarea id="wcsoa_pr_channels" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[pr_channels]" rows="4" cols="50" class="large-text code"><?php echo esc_textarea( $channels ); ?></textarea>
+		<p class="description">
+			<?php esc_html_e( 'Used only when the delivery mode is "Dedicated product request channels". One channel ID per line.', 'wc-slack-order-alerts' ); ?>
+		</p>
+		<?php
+	}
+
+	/**
+	 * Render the optional fallback channel field.
+	 *
+	 * @return void
+	 */
+	public function render_pr_target_field(): void {
+		$settings = $this->get_settings();
+		$target   = isset( $settings['pr_target'] ) ? (string) $settings['pr_target'] : '';
+		?>
+		<input type="text" class="regular-text code" id="wcsoa_pr_target" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[pr_target]" value="<?php echo esc_attr( $target ); ?>" />
+		<p class="description">
+			<?php esc_html_e( 'Optional single channel ID used when the primary product request channel list is empty.', 'wc-slack-order-alerts' ); ?>
 		</p>
 		<?php
 	}
@@ -202,6 +329,14 @@ final class Admin_Settings {
 
 		$channels_raw      = isset( $input['channels'] ) ? (string) $input['channels'] : '';
 		$clean['channels'] = $this->sanitize_channels( $channels_raw );
+
+		$clean['pr_enable'] = ( isset( $input['pr_enable'] ) && 'yes' === $input['pr_enable'] ) ? 'yes' : 'no';
+		$clean['pr_mode']   = ( isset( $input['pr_mode'] ) && 'custom' === $input['pr_mode'] ) ? 'custom' : 'auto';
+
+		$pr_channels_raw      = isset( $input['pr_channels'] ) ? (string) $input['pr_channels'] : '';
+		$clean['pr_channels'] = $this->sanitize_channels( $pr_channels_raw );
+
+		$clean['pr_target'] = isset( $input['pr_target'] ) ? trim( sanitize_text_field( (string) $input['pr_target'] ) ) : '';
 
 		return $clean;
 	}
@@ -258,13 +393,24 @@ final class Admin_Settings {
 
 			<h2><?php esc_html_e( 'Live Connection Test', 'wc-slack-order-alerts' ); ?></h2>
 			<p><?php esc_html_e( 'Save your token and channel IDs first, then send a test alert to every configured channel using the bot.', 'wc-slack-order-alerts' ); ?></p>
+
+			<h3><?php esc_html_e( 'Order Alert', 'wc-slack-order-alerts' ); ?></h3>
 			<p>
 				<button type="button" class="button button-primary" id="wcsoa-test-button">
-					<?php esc_html_e( 'Send Test Alert via Bot', 'wc-slack-order-alerts' ); ?>
+					<?php esc_html_e( 'Send Order Test Alert via Bot', 'wc-slack-order-alerts' ); ?>
 				</button>
 				<span class="spinner" id="wcsoa-test-spinner" style="float:none;margin-left:6px;"></span>
 			</p>
 			<div id="wcsoa-test-results" aria-live="polite"></div>
+
+			<h3><?php esc_html_e( 'Product Request Alert', 'wc-slack-order-alerts' ); ?></h3>
+			<p>
+				<button type="button" class="button button-primary" id="wcsoa-pr-test-button">
+					<?php esc_html_e( 'Send Product Request Test Alert via Bot', 'wc-slack-order-alerts' ); ?>
+				</button>
+				<span class="spinner" id="wcsoa-pr-test-spinner" style="float:none;margin-left:6px;"></span>
+			</p>
+			<div id="wcsoa-pr-test-results" aria-live="polite"></div>
 		</div>
 		<?php
 	}
@@ -287,18 +433,29 @@ final class Admin_Settings {
 
 		$config = array(
 			'ajaxUrl' => admin_url( 'admin-ajax.php' ),
-			'nonce'   => wp_create_nonce( 'wcsoa_test_nonce' ),
-			'action'  => 'wcsoa_send_test',
+			'tests'   => array(
+				'order'   => array(
+					'action'  => 'wcsoa_send_test',
+					'nonce'   => wp_create_nonce( 'wcsoa_test_nonce' ),
+					'button'  => 'wcsoa-test-button',
+					'spinner' => 'wcsoa-test-spinner',
+					'output'  => 'wcsoa-test-results',
+				),
+				'product' => array(
+					'action'  => 'wcsoa_send_pr_test',
+					'nonce'   => wp_create_nonce( 'wcsoa_pr_test_nonce' ),
+					'button'  => 'wcsoa-pr-test-button',
+					'spinner' => 'wcsoa-pr-test-spinner',
+					'output'  => 'wcsoa-pr-test-results',
+				),
+			),
 		);
 		?>
 		<script>
 			(function () {
 				var cfg = <?php echo wp_json_encode( $config ); ?>;
-				var button = document.getElementById('wcsoa-test-button');
-				var spinner = document.getElementById('wcsoa-test-spinner');
-				var output = document.getElementById('wcsoa-test-results');
 
-				if (!button || !output) {
+				if (!cfg || !cfg.tests) {
 					return;
 				}
 
@@ -308,7 +465,7 @@ final class Admin_Settings {
 					});
 				}
 
-				function showNotice(type, message) {
+				function showNotice(output, type, message) {
 					var box = document.createElement('div');
 					box.className = 'notice notice-' + type + ' inline';
 					var paragraph = document.createElement('p');
@@ -317,65 +474,79 @@ final class Admin_Settings {
 					output.appendChild(box);
 				}
 
-				button.addEventListener('click', function () {
-					button.disabled = true;
-					output.innerHTML = '';
+				function wire(test) {
+					var button = document.getElementById(test.button);
+					var spinner = document.getElementById(test.spinner);
+					var output = document.getElementById(test.output);
 
-					if (spinner) {
-						spinner.classList.add('is-active');
+					if (!button || !output) {
+						return;
 					}
 
-					var body = new URLSearchParams();
-					body.append('action', cfg.action);
-					body.append('nonce', cfg.nonce);
+					button.addEventListener('click', function () {
+						button.disabled = true;
+						output.innerHTML = '';
 
-					fetch(cfg.ajaxUrl, {
-						method: 'POST',
-						credentials: 'same-origin',
-						headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
-						body: body.toString()
-					})
-						.then(function (response) {
-							return response.json();
+						if (spinner) {
+							spinner.classList.add('is-active');
+						}
+
+						var body = new URLSearchParams();
+						body.append('action', test.action);
+						body.append('nonce', test.nonce);
+
+						fetch(cfg.ajaxUrl, {
+							method: 'POST',
+							credentials: 'same-origin',
+							headers: {'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'},
+							body: body.toString()
 						})
-						.then(function (payload) {
-							if (!payload || !payload.success) {
-								var message = (payload && payload.data && payload.data.message) ? payload.data.message : 'Unexpected error while sending the test alert.';
-								showNotice('error', escapeHtml(message));
-								return;
-							}
-
-							var results = (payload.data && payload.data.results) ? payload.data.results : [];
-
-							if (!results.length) {
-								showNotice('warning', 'No results were returned.');
-								return;
-							}
-
-							results.forEach(function (result) {
-								var text = '<strong>' + escapeHtml(result.channel) + ':</strong> ' + escapeHtml(result.message);
-
-								if (result.error) {
-									text += ' <code>' + escapeHtml(result.error) + '</code>';
+							.then(function (response) {
+								return response.json();
+							})
+							.then(function (payload) {
+								if (!payload || !payload.success) {
+									var message = (payload && payload.data && payload.data.message) ? payload.data.message : 'Unexpected error while sending the test alert.';
+									showNotice(output, 'error', escapeHtml(message));
+									return;
 								}
 
-								if (typeof result.http !== 'undefined') {
-									text += ' <em>(HTTP ' + escapeHtml(result.http) + ')</em>';
+								var results = (payload.data && payload.data.results) ? payload.data.results : [];
+
+								if (!results.length) {
+									showNotice(output, 'warning', 'No results were returned.');
+									return;
 								}
 
-								showNotice(result.success ? 'success' : 'error', text);
+								results.forEach(function (result) {
+									var text = '<strong>' + escapeHtml(result.channel) + ':</strong> ' + escapeHtml(result.message);
+
+									if (result.error) {
+										text += ' <code>' + escapeHtml(result.error) + '</code>';
+									}
+
+									if (typeof result.http !== 'undefined') {
+										text += ' <em>(HTTP ' + escapeHtml(result.http) + ')</em>';
+									}
+
+									showNotice(output, result.success ? 'success' : 'error', text);
+								});
+							})
+							.catch(function (error) {
+								showNotice(output, 'error', escapeHtml(String(error)));
+							})
+							.finally(function () {
+								button.disabled = false;
+
+								if (spinner) {
+									spinner.classList.remove('is-active');
+								}
 							});
-						})
-						.catch(function (error) {
-							showNotice('error', escapeHtml(String(error)));
-						})
-						.finally(function () {
-							button.disabled = false;
+					});
+				}
 
-							if (spinner) {
-								spinner.classList.remove('is-active');
-							}
-						});
+				Object.keys(cfg.tests).forEach(function (key) {
+					wire(cfg.tests[key]);
 				});
 			})();
 		</script>
@@ -383,7 +554,7 @@ final class Admin_Settings {
 	}
 
 	/**
-	 * AJAX handler that sends a test message to every configured channel.
+	 * AJAX handler that sends an order test message to every configured channel.
 	 *
 	 * @return void
 	 */
@@ -397,7 +568,7 @@ final class Admin_Settings {
 			);
 		}
 
-		$channels = $this->notifier->get_channels();
+		$channels = $this->client->get_channels( 'channels' );
 
 		if ( empty( $channels ) ) {
 			wp_send_json_error(
@@ -406,10 +577,52 @@ final class Admin_Settings {
 			);
 		}
 
+		wp_send_json_success( array( 'results' => $this->run_test( $channels, 'order' ) ) );
+	}
+
+	/**
+	 * AJAX handler that sends a product request test message to every target channel.
+	 *
+	 * @return void
+	 */
+	public function ajax_send_pr_test(): void {
+		check_ajax_referer( 'wcsoa_pr_test_nonce', 'nonce' );
+
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_send_json_error(
+				array( 'message' => __( 'You do not have permission to send Slack test alerts.', 'wc-slack-order-alerts' ) ),
+				403
+			);
+		}
+
+		$channels = $this->product_notifier->get_channels();
+
+		if ( empty( $channels ) ) {
+			wp_send_json_error(
+				array( 'message' => __( 'No product request channels are configured. Save your settings first.', 'wc-slack-order-alerts' ) ),
+				400
+			);
+		}
+
+		wp_send_json_success( array( 'results' => $this->run_test( $channels, 'product' ) ) );
+	}
+
+	/**
+	 * Send the requested test payload to each channel and collect results.
+	 *
+	 * @param string[] $channels Target channel IDs.
+	 * @param string   $type     Either "order" or "product".
+	 * @return array
+	 */
+	private function run_test( array $channels, string $type ): array {
 		$results = array();
 
 		foreach ( $channels as $channel ) {
-			$result = $this->notifier->send_payload( $channel, $this->build_test_payload( $channel ) );
+			$payload = ( 'product' === $type )
+				? $this->product_notifier->build_test_payload( $channel )
+				: $this->build_test_payload( $channel );
+
+			$result = $this->client->send_message( $channel, $payload );
 
 			$results[] = array(
 				'channel' => $channel,
@@ -418,85 +631,15 @@ final class Admin_Settings {
 				'error'   => isset( $result['error'] ) ? (string) $result['error'] : '',
 				'message' => ! empty( $result['success'] )
 					? __( 'Test alert delivered successfully.', 'wc-slack-order-alerts' )
-					: $this->describe_error( $result ),
+					: $this->client->describe_error( $result ),
 			);
 		}
 
-		wp_send_json_success( array( 'results' => $results ) );
+		return $results;
 	}
 
 	/**
-	 * Turn a Slack error code into an actionable admin message.
-	 *
-	 * @param array $result Result array from the notifier.
-	 * @return string
-	 */
-	private function describe_error( array $result ): string {
-		$code = isset( $result['error'] ) ? (string) $result['error'] : '';
-		$http = isset( $result['http'] ) ? (int) $result['http'] : 0;
-
-		$messages = array(
-			'invalid_auth'          => __( 'Slack rejected the bot token (invalid_auth). Double-check the xoxb- token.', 'wc-slack-order-alerts' ),
-			'not_authed'            => __( 'No valid token was provided (not_authed).', 'wc-slack-order-alerts' ),
-			'account_inactive'      => __( 'The Slack bot account is inactive (account_inactive).', 'wc-slack-order-alerts' ),
-			'not_in_channel'        => __( 'The bot is not a member of this channel (not_in_channel). Invite the bot to the channel.', 'wc-slack-order-alerts' ),
-			'channel_not_found'     => __( 'Slack could not find that channel ID (channel_not_found). Verify the ID.', 'wc-slack-order-alerts' ),
-			'is_archived'           => __( 'That channel is archived (is_archived). Unarchive it or choose another channel.', 'wc-slack-order-alerts' ),
-			'missing_scope'         => __( 'The bot token lacks the required scope (missing_scope). Add chat:write and reinstall the app.', 'wc-slack-order-alerts' ),
-			'not_allowed_token_type' => __( 'This token type cannot post messages (not_allowed_token_type). Use a Bot User OAuth token.', 'wc-slack-order-alerts' ),
-			'missing_token'         => __( 'No bot token is saved. Add your xoxb- token and save the settings.', 'wc-slack-order-alerts' ),
-			'wp_error'              => __( 'The HTTP request could not be completed (network or WordPress HTTP API error).', 'wc-slack-order-alerts' ),
-			'invalid_response'      => __( 'Slack returned a response that was not valid JSON.', 'wc-slack-order-alerts' ),
-			'invalid_payload'       => __( 'The alert payload could not be JSON-encoded.', 'wc-slack-order-alerts' ),
-		);
-
-		if ( isset( $messages[ $code ] ) ) {
-			$text = $messages[ $code ];
-		} elseif ( '' !== $code ) {
-			$text = sprintf(
-				/* translators: %s: Slack API error code. */
-				__( 'Slack returned an error: %s', 'wc-slack-order-alerts' ),
-				$code
-			);
-		} else {
-			$text = __( 'Slack did not confirm delivery.', 'wc-slack-order-alerts' );
-		}
-
-		$details = isset( $result['response'] ) ? trim( (string) $result['response'] ) : '';
-
-		if ( '' !== $details && 'missing_token' !== $code ) {
-			$text .= ' ' . sprintf(
-				/* translators: %s: raw Slack API response snippet. */
-				__( 'Slack response: %s', 'wc-slack-order-alerts' ),
-				$this->truncate_text( $details, 300 )
-			);
-		}
-
-		return sprintf(
-			/* translators: 1: error explanation, 2: HTTP status code. */
-			__( '%1$s (HTTP %2$d)', 'wc-slack-order-alerts' ),
-			$text,
-			$http
-		);
-	}
-
-	/**
-	 * Truncate a diagnostic string for safe display.
-	 *
-	 * @param string $text  Text to trim.
-	 * @param int    $limit Maximum length.
-	 * @return string
-	 */
-	private function truncate_text( string $text, int $limit ): string {
-		if ( function_exists( 'mb_strlen' ) ) {
-			return mb_strlen( $text ) > $limit ? mb_substr( $text, 0, $limit - 1 ) . '…' : $text;
-		}
-
-		return strlen( $text ) > $limit ? substr( $text, 0, $limit - 1 ) . '…' : $text;
-	}
-
-	/**
-	 * Build a small Block Kit payload used by the connection test.
+	 * Build a small Block Kit payload used by the order connection test.
 	 *
 	 * @param string $channel Target channel ID.
 	 * @return array
@@ -527,7 +670,7 @@ final class Admin_Settings {
 								'text' => sprintf(
 									/* translators: 1: channel ID, 2: date and time. */
 									__( 'The bot successfully posted to *%1$s* at %2$s.', 'wc-slack-order-alerts' ),
-									Slack_Notifier::escape_mrkdwn( $channel ),
+									WC_Slack_Client::escape_mrkdwn( $channel ),
 									$timestamp
 								),
 							),
@@ -540,7 +683,7 @@ final class Admin_Settings {
 									'text' => sprintf(
 										"*%1\$s*\n%2\$s",
 										esc_html__( 'Channel', 'wc-slack-order-alerts' ),
-										Slack_Notifier::escape_mrkdwn( $channel )
+										WC_Slack_Client::escape_mrkdwn( $channel )
 									),
 								),
 								array(

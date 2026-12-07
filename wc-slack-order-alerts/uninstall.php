@@ -14,15 +14,18 @@ defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
  */
 function wcsoa_uninstall_site(): void {
 	delete_option( 'wcsoa_settings' );
+	delete_option( 'wc_slack_order_alerts_settings' );
 
 	global $wpdb;
 
 	if ( isset( $wpdb->options ) ) {
 		$wpdb->query(
 			$wpdb->prepare(
-				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
 				'_transient_wc_slack_lock_%',
-				'_transient_timeout_wc_slack_lock_%'
+				'_transient_timeout_wc_slack_lock_%',
+				'_transient_wc_slack_pr_%',
+				'_transient_timeout_wc_slack_pr_%'
 			)
 		);
 	}

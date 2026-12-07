@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       WooCommerce to Slack Bot Order Alerts
- * Description:       Sends richly formatted paid-order notifications to one or more Slack channels via the Slack Bot chat.postMessage Web API.
- * Version:           1.0.0
+ * Description:       Sends richly formatted paid-order and product-request notifications to one or more Slack channels via the Slack Bot chat.postMessage Web API.
+ * Version:           1.1.0
  * Author:            Market & Co
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -19,7 +19,7 @@
 defined( 'ABSPATH' ) || exit;
 
 if ( ! defined( 'WCSOA_VERSION' ) ) {
-	define( 'WCSOA_VERSION', '1.0.0' );
+	define( 'WCSOA_VERSION', '1.1.0' );
 }
 if ( ! defined( 'WCSOA_PLUGIN_FILE' ) ) {
 	define( 'WCSOA_PLUGIN_FILE', __FILE__ );

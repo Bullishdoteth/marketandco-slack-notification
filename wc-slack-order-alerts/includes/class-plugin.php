@@ -22,11 +22,25 @@ final class Plugin {
 	private static ?Plugin $instance = null;
 
 	/**
-	 * Slack notifier component.
+	 * Shared Slack transport client.
 	 *
-	 * @var Slack_Notifier|null
+	 * @var WC_Slack_Client|null
 	 */
-	private ?Slack_Notifier $notifier = null;
+	private ?WC_Slack_Client $client = null;
+
+	/**
+	 * Order alert notifier.
+	 *
+	 * @var WC_Slack_Notifier|null
+	 */
+	private ?WC_Slack_Notifier $notifier = null;
+
+	/**
+	 * Product request notifier.
+	 *
+	 * @var WC_Slack_Product_Request_Notifier|null
+	 */
+	private ?WC_Slack_Product_Request_Notifier $product_notifier = null;
 
 	/**
 	 * Admin settings component.
@@ -62,7 +76,9 @@ final class Plugin {
 	 * @return void
 	 */
 	private function load_dependencies(): void {
+		require_once WCSOA_PLUGIN_DIR . 'includes/class-slack-client.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-slack-notifier.php';
+		require_once WCSOA_PLUGIN_DIR . 'includes/class-product-request-notifier.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-admin-settings.php';
 	}
 
@@ -72,11 +88,16 @@ final class Plugin {
 	 * @return void
 	 */
 	private function init(): void {
-		$this->notifier = new Slack_Notifier();
+		$this->client = new WC_Slack_Client();
+
+		$this->notifier = new WC_Slack_Notifier( $this->client );
 		$this->notifier->register_hooks();
 
+		$this->product_notifier = new WC_Slack_Product_Request_Notifier( $this->client );
+		$this->product_notifier->register_hooks();
+
 		if ( is_admin() ) {
-			$this->admin_settings = new Admin_Settings( $this->notifier );
+			$this->admin_settings = new Admin_Settings( $this->client, $this->product_notifier );
 			$this->admin_settings->register_hooks();
 		}
 
@@ -103,11 +124,20 @@ final class Plugin {
 	}
 
 	/**
-	 * Access the Slack notifier component.
+	 * Access the order alert notifier component.
 	 *
-	 * @return Slack_Notifier
+	 * @return WC_Slack_Notifier
 	 */
-	public function notifier(): Slack_Notifier {
+	public function notifier(): WC_Slack_Notifier {
 		return $this->notifier;
+	}
+
+	/**
+	 * Access the product request notifier component.
+	 *
+	 * @return WC_Slack_Product_Request_Notifier
+	 */
+	public function product_notifier(): WC_Slack_Product_Request_Notifier {
+		return $this->product_notifier;
 	}
 }

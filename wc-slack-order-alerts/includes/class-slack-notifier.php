@@ -12,12 +12,7 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Listens for confirmed paid orders and broadcasts them to Slack via the bot API.
  */
-final class Slack_Notifier {
-
-	/**
-	 * Slack chat.postMessage endpoint.
-	 */
-	const API_ENDPOINT = 'https://slack.com/api/chat.postMessage';
+final class WC_Slack_Notifier {
 
 	/**
 	 * Order meta flag written once Slack confirms delivery.
@@ -25,14 +20,25 @@ final class Slack_Notifier {
 	const META_SENT = '_wc_slack_alert_sent';
 
 	/**
-	 * WooCommerce logger source.
-	 */
-	const LOG_SOURCE = 'wc-slack-order-alerts';
-
-	/**
 	 * Lock lifetime in seconds.
 	 */
 	const LOCK_TTL = 60;
+
+	/**
+	 * Shared Slack transport client.
+	 *
+	 * @var WC_Slack_Client
+	 */
+	private WC_Slack_Client $client;
+
+	/**
+	 * Constructor.
+	 *
+	 * @param WC_Slack_Client|null $client Optional shared client (created when omitted).
+	 */
+	public function __construct( ?WC_Slack_Client $client = null ) {
+		$this->client = $client ?? new WC_Slack_Client();
+	}
 
 	/**
 	 * Attach WooCommerce order hooks.
@@ -382,122 +388,12 @@ final class Slack_Notifier {
 	/**
 	 * Send a raw payload to one Slack channel.
 	 *
-	 * Slack returns HTTP 200 even for logical failures, so the JSON "ok" flag is
-	 * authoritative and is always inspected.
-	 *
 	 * @param string $channel Target Slack channel ID.
 	 * @param array  $payload Message payload (without channel).
 	 * @return array{success:bool,http:int,error:string,response:string}
 	 */
 	public function send_payload( string $channel, array $payload ): array {
-		$token = $this->get_bot_token();
-
-		if ( '' === $token ) {
-			$this->log_error( 'Cannot send Slack message: the bot token is empty.' );
-
-			return array(
-				'success'  => false,
-				'http'     => 0,
-				'error'    => 'missing_token',
-				'response' => __( 'Bot token is not configured.', 'wc-slack-order-alerts' ),
-			);
-		}
-
-		$payload['channel'] = $channel;
-		$body               = wp_json_encode( $payload );
-
-		if ( false === $body ) {
-			$this->log_error( 'Cannot JSON-encode the Slack payload.' );
-
-			return array(
-				'success'  => false,
-				'http'     => 0,
-				'error'    => 'invalid_payload',
-				'response' => 'Unable to JSON-encode payload.',
-			);
-		}
-
-		$response = wp_remote_post(
-			self::API_ENDPOINT,
-			array(
-				'timeout'  => 8,
-				'blocking' => true,
-				'headers'  => array(
-					'Authorization' => 'Bearer ' . $token,
-					'Content-Type'  => 'application/json; charset=utf-8',
-				),
-				'body'     => $body,
-			)
-		);
-
-		if ( is_wp_error( $response ) ) {
-			$message = $response->get_error_message();
-			$this->log_error(
-				sprintf(
-					'Slack request for channel %1$s failed (WP_Error): %2$s',
-					$channel,
-					$message
-				)
-			);
-
-			return array(
-				'success'  => false,
-				'http'     => 0,
-				'error'    => 'wp_error',
-				'response' => $message,
-			);
-		}
-
-		$http_code = (int) wp_remote_retrieve_response_code( $response );
-		$raw_body  = (string) wp_remote_retrieve_body( $response );
-		$decoded   = json_decode( $raw_body, true );
-
-		if ( ! is_array( $decoded ) || ! array_key_exists( 'ok', $decoded ) ) {
-			$snippet = $this->truncate( $raw_body, 500 );
-			$this->log_error(
-				sprintf(
-					'Slack returned an invalid response for channel %1$s (HTTP %2$d): %3$s',
-					$channel,
-					$http_code,
-					$snippet
-				)
-			);
-
-			return array(
-				'success'  => false,
-				'http'     => $http_code,
-				'error'    => 'invalid_response',
-				'response' => $snippet,
-			);
-		}
-
-		if ( true !== $decoded['ok'] ) {
-			$error   = isset( $decoded['error'] ) ? (string) $decoded['error'] : 'unknown_error';
-			$snippet = $this->truncate( $raw_body, 500 );
-			$this->log_error(
-				sprintf(
-					'Slack API error for channel %1$s (HTTP %2$d): %3$s - %4$s',
-					$channel,
-					$http_code,
-					$error,
-					$snippet
-				)
-			);
-
-			return array(
-				'success'  => false,
-				'http'     => $http_code,
-				'error'    => $error,
-				'response' => $snippet,
-			);
-		}
-
-		return array(
-			'success'  => true,
-			'http'     => $http_code,
-			'error'    => '',
-			'response' => $raw_body,
-		);
+		return $this->client->send_message( $channel, $payload );
 	}
 
 	/**
@@ -506,7 +402,7 @@ final class Slack_Notifier {
 	 * @return bool
 	 */
 	public function is_enabled(): bool {
-		return 'yes' === $this->get_option( 'enable', 'no' );
+		return $this->client->is_enabled( 'enable' );
 	}
 
 	/**
@@ -515,24 +411,7 @@ final class Slack_Notifier {
 	 * @return string[]
 	 */
 	public function get_channels(): array {
-		$raw = (string) $this->get_option( 'channels', '' );
-
-		if ( '' === trim( $raw ) ) {
-			return array();
-		}
-
-		$lines    = preg_split( '/\r\n|\r|\n/', $raw );
-		$channels = array();
-
-		foreach ( (array) $lines as $line ) {
-			$line = trim( sanitize_text_field( (string) $line ) );
-
-			if ( '' !== $line ) {
-				$channels[] = $line;
-			}
-		}
-
-		return array_values( array_unique( $channels ) );
+		return $this->client->get_channels( 'channels' );
 	}
 
 	/**
@@ -543,22 +422,7 @@ final class Slack_Notifier {
 	 * @return mixed
 	 */
 	public function get_option( string $key, $default = '' ) {
-		$settings = get_option( WCSOA_OPTION, array() );
-
-		if ( ! is_array( $settings ) || ! array_key_exists( $key, $settings ) ) {
-			return $default;
-		}
-
-		return $settings[ $key ];
-	}
-
-	/**
-	 * Read the configured bot token.
-	 *
-	 * @return string
-	 */
-	private function get_bot_token(): string {
-		return trim( (string) $this->get_option( 'bot_token', '' ) );
+		return $this->client->get_option( $key, $default );
 	}
 
 	/**
@@ -568,11 +432,7 @@ final class Slack_Notifier {
 	 * @return string
 	 */
 	public static function escape_mrkdwn( string $text ): string {
-		return str_replace(
-			array( '&', '<', '>' ),
-			array( '&amp;', '&lt;', '&gt;' ),
-			$text
-		);
+		return WC_Slack_Client::escape_mrkdwn( $text );
 	}
 
 	/**
@@ -885,19 +745,7 @@ final class Slack_Notifier {
 	 * @return string
 	 */
 	private function truncate( string $text, int $limit ): string {
-		if ( function_exists( 'mb_strlen' ) ) {
-			if ( mb_strlen( $text ) <= $limit ) {
-				return $text;
-			}
-
-			return mb_substr( $text, 0, $limit - 1 ) . '…';
-		}
-
-		if ( strlen( $text ) <= $limit ) {
-			return $text;
-		}
-
-		return substr( $text, 0, $limit - 1 ) . '…';
+		return $this->client->truncate( $text, $limit );
 	}
 
 	/**
@@ -907,12 +755,7 @@ final class Slack_Notifier {
 	 * @return void
 	 */
 	private function log_error( string $message ): void {
-		if ( function_exists( 'wc_get_logger' ) ) {
-			wc_get_logger()->error(
-				$message,
-				array( 'source' => self::LOG_SOURCE )
-			);
-		}
+		$this->client->log_error( $message );
 	}
 
 	/**
@@ -922,11 +765,10 @@ final class Slack_Notifier {
 	 * @return void
 	 */
 	private function log_debug( string $message ): void {
-		if ( function_exists( 'wc_get_logger' ) ) {
-			wc_get_logger()->debug(
-				$message,
-				array( 'source' => self::LOG_SOURCE )
-			);
-		}
+		$this->client->log_debug( $message );
 	}
+}
+
+if ( ! class_exists( __NAMESPACE__ . '\\Slack_Notifier', false ) ) {
+	class_alias( WC_Slack_Notifier::class, __NAMESPACE__ . '\\Slack_Notifier' );
 }
