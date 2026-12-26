@@ -21,11 +21,15 @@ function wcsoa_uninstall_site(): void {
 	if ( isset( $wpdb->options ) ) {
 		$wpdb->query(
 			$wpdb->prepare(
-				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
+				"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s OR option_name LIKE %s",
 				'_transient_wc_slack_lock_%',
 				'_transient_timeout_wc_slack_lock_%',
 				'_transient_wc_slack_pr_%',
-				'_transient_timeout_wc_slack_pr_%'
+				'_transient_timeout_wc_slack_pr_%',
+				'_transient_wc_slack_status_lock_%',
+				'_transient_timeout_wc_slack_status_lock_%',
+				'_transient_wc_slack_review_lock_%',
+				'_transient_timeout_wc_slack_review_lock_%'
 			)
 		);
 	}

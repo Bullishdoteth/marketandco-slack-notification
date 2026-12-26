@@ -29,6 +29,20 @@ final class Admin_Settings {
 	private WC_Slack_Product_Request_Notifier $product_notifier;
 
 	/**
+	 * Failed/cancelled order notifier used for its test payload.
+	 *
+	 * @var WC_Slack_Order_Status_Notifier|null
+	 */
+	private ?WC_Slack_Order_Status_Notifier $order_status_notifier;
+
+	/**
+	 * Review notifier used for its test payload.
+	 *
+	 * @var WC_Slack_Review_Notifier|null
+	 */
+	private ?WC_Slack_Review_Notifier $review_notifier;
+
+	/**
 	 * Settings API option group.
 	 *
 	 * @var string
@@ -52,12 +66,16 @@ final class Admin_Settings {
 	/**
 	 * Constructor.
 	 *
-	 * @param WC_Slack_Client                    $client           Shared Slack client.
-	 * @param WC_Slack_Product_Request_Notifier  $product_notifier Product request notifier.
+	 * @param WC_Slack_Client                    $client               Shared Slack client.
+	 * @param WC_Slack_Product_Request_Notifier  $product_notifier     Product request notifier.
+	 * @param WC_Slack_Order_Status_Notifier|null $order_status_notifier Failed/cancelled order notifier.
+	 * @param WC_Slack_Review_Notifier|null       $review_notifier      Review notifier.
 	 */
-	public function __construct( WC_Slack_Client $client, WC_Slack_Product_Request_Notifier $product_notifier ) {
-		$this->client           = $client;
-		$this->product_notifier = $product_notifier;
+	public function __construct( WC_Slack_Client $client, WC_Slack_Product_Request_Notifier $product_notifier, ?WC_Slack_Order_Status_Notifier $order_status_notifier = null, ?WC_Slack_Review_Notifier $review_notifier = null ) {
+		$this->client               = $client;
+		$this->product_notifier     = $product_notifier;
+		$this->order_status_notifier = $order_status_notifier;
+		$this->review_notifier      = $review_notifier;
 	}
 
 	/**
@@ -71,6 +89,8 @@ final class Admin_Settings {
 		add_action( 'admin_footer', array( $this, 'print_test_script' ) );
 		add_action( 'wp_ajax_wcsoa_send_test', array( $this, 'ajax_send_test' ) );
 		add_action( 'wp_ajax_wcsoa_send_pr_test', array( $this, 'ajax_send_pr_test' ) );
+		add_action( 'wp_ajax_wcsoa_send_status_test', array( $this, 'ajax_send_status_test' ) );
+		add_action( 'wp_ajax_wcsoa_send_review_test', array( $this, 'ajax_send_review_test' ) );
 	}
 
 	/**
@@ -174,6 +194,52 @@ final class Admin_Settings {
 			array( $this, 'render_pr_target_field' ),
 			$this->page_slug,
 			'wcsoa_product_requests'
+		);
+
+		add_settings_section(
+			'wcsoa_order_status_alerts',
+			__( 'Failed & Cancelled Order Alerts', 'wc-slack-order-alerts' ),
+			array( $this, 'render_status_section_description' ),
+			$this->page_slug
+		);
+
+		add_settings_field(
+			'wcsoa_failed_cancelled_enable',
+			__( 'Enable Failed/Cancelled Alerts', 'wc-slack-order-alerts' ),
+			array( $this, 'render_failed_cancelled_enable_field' ),
+			$this->page_slug,
+			'wcsoa_order_status_alerts'
+		);
+
+		add_settings_field(
+			'wcsoa_failed_cancelled_channels',
+			__( 'Order Alerts Channel ID(s)', 'wc-slack-order-alerts' ),
+			array( $this, 'render_failed_cancelled_channels_field' ),
+			$this->page_slug,
+			'wcsoa_order_status_alerts'
+		);
+
+		add_settings_section(
+			'wcsoa_reviews',
+			__( 'Product Review Notifications', 'wc-slack-order-alerts' ),
+			array( $this, 'render_review_section_description' ),
+			$this->page_slug
+		);
+
+		add_settings_field(
+			'wcsoa_review_enable',
+			__( 'Enable Review Alerts', 'wc-slack-order-alerts' ),
+			array( $this, 'render_review_enable_field' ),
+			$this->page_slug,
+			'wcsoa_reviews'
+		);
+
+		add_settings_field(
+			'wcsoa_review_channels',
+			__( 'Reviews Channel ID(s)', 'wc-slack-order-alerts' ),
+			array( $this, 'render_review_channels_field' ),
+			$this->page_slug,
+			'wcsoa_reviews'
 		);
 	}
 
@@ -315,6 +381,92 @@ final class Admin_Settings {
 	}
 
 	/**
+	 * Render the failed/cancelled order section description.
+	 *
+	 * @return void
+	 */
+	public function render_status_section_description(): void {
+		echo '<p>';
+		echo esc_html__( 'Send failed and cancelled WooCommerce order alerts to a dedicated Slack channel (for example #order-alerts).', 'wc-slack-order-alerts' );
+		echo '</p>';
+	}
+
+	/**
+	 * Render the failed/cancelled enable checkbox.
+	 *
+	 * @return void
+	 */
+	public function render_failed_cancelled_enable_field(): void {
+		$settings = $this->get_settings();
+		$checked  = isset( $settings['failed_cancelled_enable'] ) && 'yes' === $settings['failed_cancelled_enable'];
+		?>
+		<label for="wcsoa_failed_cancelled_enable">
+			<input type="checkbox" id="wcsoa_failed_cancelled_enable" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[failed_cancelled_enable]" value="yes" <?php checked( $checked ); ?> />
+			<?php esc_html_e( 'Send a Slack alert when an order fails or is cancelled.', 'wc-slack-order-alerts' ); ?>
+		</label>
+		<?php
+	}
+
+	/**
+	 * Render the failed/cancelled channels textarea.
+	 *
+	 * @return void
+	 */
+	public function render_failed_cancelled_channels_field(): void {
+		$settings = $this->get_settings();
+		$channels = isset( $settings['failed_cancelled_channels'] ) ? (string) $settings['failed_cancelled_channels'] : '';
+		?>
+		<textarea id="wcsoa_failed_cancelled_channels" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[failed_cancelled_channels]" rows="4" cols="50" class="large-text code"><?php echo esc_textarea( $channels ); ?></textarea>
+		<p class="description">
+			<?php esc_html_e( 'Enter one Slack Channel ID per line for failed/cancelled order alerts (e.g. the ID for #order-alerts).', 'wc-slack-order-alerts' ); ?>
+		</p>
+		<?php
+	}
+
+	/**
+	 * Render the reviews section description.
+	 *
+	 * @return void
+	 */
+	public function render_review_section_description(): void {
+		echo '<p>';
+		echo esc_html__( 'Send WooCommerce product review notifications to a dedicated Slack channel (for example #reviews).', 'wc-slack-order-alerts' );
+		echo '</p>';
+	}
+
+	/**
+	 * Render the review enable checkbox.
+	 *
+	 * @return void
+	 */
+	public function render_review_enable_field(): void {
+		$settings = $this->get_settings();
+		$checked  = isset( $settings['review_enable'] ) && 'yes' === $settings['review_enable'];
+		?>
+		<label for="wcsoa_review_enable">
+			<input type="checkbox" id="wcsoa_review_enable" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[review_enable]" value="yes" <?php checked( $checked ); ?> />
+			<?php esc_html_e( 'Send a Slack alert when a product review is submitted/approved.', 'wc-slack-order-alerts' ); ?>
+		</label>
+		<?php
+	}
+
+	/**
+	 * Render the review channels textarea.
+	 *
+	 * @return void
+	 */
+	public function render_review_channels_field(): void {
+		$settings = $this->get_settings();
+		$channels = isset( $settings['review_channels'] ) ? (string) $settings['review_channels'] : '';
+		?>
+		<textarea id="wcsoa_review_channels" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[review_channels]" rows="4" cols="50" class="large-text code"><?php echo esc_textarea( $channels ); ?></textarea>
+		<p class="description">
+			<?php esc_html_e( 'Enter one Slack Channel ID per line for review alerts (e.g. the ID for #reviews).', 'wc-slack-order-alerts' ); ?>
+		</p>
+		<?php
+	}
+
+	/**
 	 * Sanitize the settings array before it is stored.
 	 *
 	 * @param mixed $input Raw submitted value.
@@ -337,6 +489,14 @@ final class Admin_Settings {
 		$clean['pr_channels'] = $this->sanitize_channels( $pr_channels_raw );
 
 		$clean['pr_target'] = isset( $input['pr_target'] ) ? trim( sanitize_text_field( (string) $input['pr_target'] ) ) : '';
+
+		$clean['failed_cancelled_enable']   = ( isset( $input['failed_cancelled_enable'] ) && 'yes' === $input['failed_cancelled_enable'] ) ? 'yes' : 'no';
+		$failed_cancelled_channels_raw      = isset( $input['failed_cancelled_channels'] ) ? (string) $input['failed_cancelled_channels'] : '';
+		$clean['failed_cancelled_channels'] = $this->sanitize_channels( $failed_cancelled_channels_raw );
+
+		$clean['review_enable']   = ( isset( $input['review_enable'] ) && 'yes' === $input['review_enable'] ) ? 'yes' : 'no';
+		$review_channels_raw      = isset( $input['review_channels'] ) ? (string) $input['review_channels'] : '';
+		$clean['review_channels'] = $this->sanitize_channels( $review_channels_raw );
 
 		return $clean;
 	}
@@ -411,6 +571,24 @@ final class Admin_Settings {
 				<span class="spinner" id="wcsoa-pr-test-spinner" style="float:none;margin-left:6px;"></span>
 			</p>
 			<div id="wcsoa-pr-test-results" aria-live="polite"></div>
+
+			<h3><?php esc_html_e( 'Failed / Cancelled Order Alert', 'wc-slack-order-alerts' ); ?></h3>
+			<p>
+				<button type="button" class="button button-primary" id="wcsoa-status-test-button">
+					<?php esc_html_e( 'Send Failed/Cancelled Test Alert via Bot', 'wc-slack-order-alerts' ); ?>
+				</button>
+				<span class="spinner" id="wcsoa-status-test-spinner" style="float:none;margin-left:6px;"></span>
+			</p>
+			<div id="wcsoa-status-test-results" aria-live="polite"></div>
+
+			<h3><?php esc_html_e( 'Product Review Alert', 'wc-slack-order-alerts' ); ?></h3>
+			<p>
+				<button type="button" class="button button-primary" id="wcsoa-review-test-button">
+					<?php esc_html_e( 'Send Review Test Alert via Bot', 'wc-slack-order-alerts' ); ?>
+				</button>
+				<span class="spinner" id="wcsoa-review-test-spinner" style="float:none;margin-left:6px;"></span>
+			</p>
+			<div id="wcsoa-review-test-results" aria-live="polite"></div>
 		</div>
 		<?php
 	}
@@ -447,6 +625,20 @@ final class Admin_Settings {
 					'button'  => 'wcsoa-pr-test-button',
 					'spinner' => 'wcsoa-pr-test-spinner',
 					'output'  => 'wcsoa-pr-test-results',
+				),
+				'status'  => array(
+					'action'  => 'wcsoa_send_status_test',
+					'nonce'   => wp_create_nonce( 'wcsoa_status_test_nonce' ),
+					'button'  => 'wcsoa-status-test-button',
+					'spinner' => 'wcsoa-status-test-spinner',
+					'output'  => 'wcsoa-status-test-results',
+				),
+				'review'  => array(
+					'action'  => 'wcsoa_send_review_test',
+					'nonce'   => wp_create_nonce( 'wcsoa_review_test_nonce' ),
+					'button'  => 'wcsoa-review-test-button',
+					'spinner' => 'wcsoa-review-test-spinner',
+					'output'  => 'wcsoa-review-test-results',
 				),
 			),
 		);
@@ -608,6 +800,60 @@ final class Admin_Settings {
 	}
 
 	/**
+	 * AJAX handler that sends a failed/cancelled order test message.
+	 *
+	 * @return void
+	 */
+	public function ajax_send_status_test(): void {
+		check_ajax_referer( 'wcsoa_status_test_nonce', 'nonce' );
+
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_send_json_error(
+				array( 'message' => __( 'You do not have permission to send Slack test alerts.', 'wc-slack-order-alerts' ) ),
+				403
+			);
+		}
+
+		$channels = $this->client->get_channels( 'failed_cancelled_channels' );
+
+		if ( empty( $channels ) ) {
+			wp_send_json_error(
+				array( 'message' => __( 'No failed/cancelled order channels are configured. Save your settings first.', 'wc-slack-order-alerts' ) ),
+				400
+			);
+		}
+
+		wp_send_json_success( array( 'results' => $this->run_test( $channels, 'status' ) ) );
+	}
+
+	/**
+	 * AJAX handler that sends a review test message.
+	 *
+	 * @return void
+	 */
+	public function ajax_send_review_test(): void {
+		check_ajax_referer( 'wcsoa_review_test_nonce', 'nonce' );
+
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_send_json_error(
+				array( 'message' => __( 'You do not have permission to send Slack test alerts.', 'wc-slack-order-alerts' ) ),
+				403
+			);
+		}
+
+		$channels = $this->client->get_channels( 'review_channels' );
+
+		if ( empty( $channels ) ) {
+			wp_send_json_error(
+				array( 'message' => __( 'No review channels are configured. Save your settings first.', 'wc-slack-order-alerts' ) ),
+				400
+			);
+		}
+
+		wp_send_json_success( array( 'results' => $this->run_test( $channels, 'review' ) ) );
+	}
+
+	/**
 	 * Send the requested test payload to each channel and collect results.
 	 *
 	 * @param string[] $channels Target channel IDs.
@@ -618,9 +864,19 @@ final class Admin_Settings {
 		$results = array();
 
 		foreach ( $channels as $channel ) {
-			$payload = ( 'product' === $type )
-				? $this->product_notifier->build_test_payload( $channel )
-				: $this->build_test_payload( $channel );
+			if ( 'product' === $type ) {
+				$payload = $this->product_notifier->build_test_payload( $channel );
+			} elseif ( 'status' === $type ) {
+				$payload = $this->order_status_notifier
+					? $this->order_status_notifier->build_test_payload( $channel, 'failed' )
+					: $this->build_test_payload( $channel );
+			} elseif ( 'review' === $type ) {
+				$payload = $this->review_notifier
+					? $this->review_notifier->build_test_payload( $channel )
+					: $this->build_test_payload( $channel );
+			} else {
+				$payload = $this->build_test_payload( $channel );
+			}
 
 			$result = $this->client->send_message( $channel, $payload );
 

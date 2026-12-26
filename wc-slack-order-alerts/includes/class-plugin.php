@@ -43,6 +43,20 @@ final class Plugin {
 	private ?WC_Slack_Product_Request_Notifier $product_notifier = null;
 
 	/**
+	 * Failed/cancelled order notifier.
+	 *
+	 * @var WC_Slack_Order_Status_Notifier|null
+	 */
+	private ?WC_Slack_Order_Status_Notifier $order_status_notifier = null;
+
+	/**
+	 * Review notifier.
+	 *
+	 * @var WC_Slack_Review_Notifier|null
+	 */
+	private ?WC_Slack_Review_Notifier $review_notifier = null;
+
+	/**
 	 * Admin settings component.
 	 *
 	 * @var Admin_Settings|null
@@ -79,6 +93,8 @@ final class Plugin {
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-slack-client.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-slack-notifier.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-product-request-notifier.php';
+		require_once WCSOA_PLUGIN_DIR . 'includes/class-order-status-notifier.php';
+		require_once WCSOA_PLUGIN_DIR . 'includes/class-review-notifier.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-admin-settings.php';
 	}
 
@@ -96,8 +112,14 @@ final class Plugin {
 		$this->product_notifier = new WC_Slack_Product_Request_Notifier( $this->client );
 		$this->product_notifier->register_hooks();
 
+		$this->order_status_notifier = new WC_Slack_Order_Status_Notifier( $this->client );
+		$this->order_status_notifier->register_hooks();
+
+		$this->review_notifier = new WC_Slack_Review_Notifier( $this->client );
+		$this->review_notifier->register_hooks();
+
 		if ( is_admin() ) {
-			$this->admin_settings = new Admin_Settings( $this->client, $this->product_notifier );
+			$this->admin_settings = new Admin_Settings( $this->client, $this->product_notifier, $this->order_status_notifier, $this->review_notifier );
 			$this->admin_settings->register_hooks();
 		}
 
