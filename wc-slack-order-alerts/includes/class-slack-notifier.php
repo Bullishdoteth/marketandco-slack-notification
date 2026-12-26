@@ -218,18 +218,8 @@ final class WC_Slack_Notifier {
 		$number   = $order->get_order_number();
 		$edit_url = $order->get_edit_order_url();
 
-		$name = trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() );
-		if ( '' === $name ) {
-			$name = (string) $order->get_formatted_billing_full_name();
-		}
-		if ( '' === $name ) {
-			$name = __( 'N/A', 'wc-slack-order-alerts' );
-		}
-
-		$phone = (string) $order->get_billing_phone();
-		if ( '' === trim( $phone ) ) {
-			$phone = __( 'N/A', 'wc-slack-order-alerts' );
-		}
+		$name  = WC_Slack_Order_Fields::get_customer_name( $order );
+		$phone = WC_Slack_Order_Fields::get_customer_phone( $order );
 
 		$email = (string) $order->get_billing_email();
 		if ( '' === trim( $email ) ) {
@@ -246,56 +236,17 @@ final class WC_Slack_Notifier {
 			$total = $this->format_money( $order, (float) $order->get_total() );
 		}
 
-		$marketco_fee = $this->get_numeric_meta( $order, '_marketco_delivery_fee' );
-		if ( null !== $marketco_fee ) {
-			$delivery = $this->format_money( $order, $marketco_fee );
-		} else {
-			$delivery_fee = (float) $order->get_shipping_total() + (float) $order->get_shipping_tax();
-			$delivery     = $this->format_money( $order, $delivery_fee );
-		}
-
-		$is_gift       = $this->is_gift_order( $order );
-		$recipient     = $this->get_gift_recipient( $order );
+		$delivery      = $this->format_money( $order, WC_Slack_Order_Fields::get_delivery_fee( $order ) );
+		$is_gift       = WC_Slack_Order_Fields::is_gift_order( $order );
+		$recipient     = WC_Slack_Order_Fields::get_gift_recipient( $order );
 		$delivery_mode = trim( (string) $order->get_meta( '_marketco_delivery_mode', true ) );
 
 		$address = ( $is_gift && '' !== $recipient['address'] )
-			? $this->clean_address_meta( $recipient['address'] )
-			: $this->get_delivery_address( $order );
+			? WC_Slack_Order_Fields::clean_address_meta( $recipient['address'] )
+			: WC_Slack_Order_Fields::get_delivery_address( $order );
 
-		$zone = $this->get_meta_value(
-			$order,
-			array(
-				'_marketco_delivery_zone',
-				'_billing_delivery_zone',
-				'_shipping_delivery_zone',
-				'delivery_zone',
-				'_delivery_zone',
-				'billing_delivery_zone',
-				'shipping_delivery_zone',
-			)
-		);
-		if ( '' === $zone ) {
-			$zone = $this->get_shipping_method_title( $order );
-		}
-		if ( '' === $zone ) {
-			$zone = __( 'N/A', 'wc-slack-order-alerts' );
-		}
-
-		$axis = $this->get_meta_value(
-			$order,
-			array(
-				'_marketco_delivery_axis',
-				'_billing_delivery_axis',
-				'_shipping_delivery_axis',
-				'delivery_axis',
-				'_delivery_axis',
-				'billing_delivery_axis',
-				'shipping_delivery_axis',
-			)
-		);
-		if ( '' === $axis ) {
-			$axis = __( 'N/A', 'wc-slack-order-alerts' );
-		}
+		$zone = WC_Slack_Order_Fields::get_delivery_area( $order );
+		$axis = WC_Slack_Order_Fields::get_delivery_axis( $order );
 
 		$note = trim( (string) $order->get_customer_note() );
 		if ( '' === $note ) {
@@ -473,16 +424,6 @@ final class WC_Slack_Notifier {
 	}
 
 	/**
-	 * Decode formatted WooCommerce HTML into plain text.
-	 *
-	 * @param string $html HTML string.
-	 * @return string
-	 */
-	private function decode( string $html ): string {
-		return html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES, 'UTF-8' );
-	}
-
-	/**
 	 * Format an amount using the order currency.
 	 *
 	 * @param \WC_Order $order  Order object.
@@ -509,44 +450,7 @@ final class WC_Slack_Notifier {
 	 * @return string
 	 */
 	private function get_delivery_address( \WC_Order $order ): string {
-		$raw = $order->get_address( 'shipping' );
-
-		if ( empty( $raw['address_1'] ) && empty( $raw['city'] ) && empty( $raw['postcode'] ) ) {
-			$raw = $order->get_address( 'billing' );
-		}
-
-		$address = '';
-
-		if ( function_exists( 'WC' ) && ! empty( WC()->countries ) ) {
-			$formatted = WC()->countries->get_formatted_address( $raw );
-			$address   = $this->decode(
-				str_replace(
-					array( '<br/>', '<br />', '<br>' ),
-					"\n",
-					(string) $formatted
-				)
-			);
-		}
-
-		if ( '' === trim( $address ) ) {
-			$address_html = $order->get_formatted_shipping_address();
-
-			if ( '' === trim( (string) $address_html ) ) {
-				$address_html = $order->get_formatted_billing_address();
-			}
-
-			$address = $this->decode(
-				str_replace(
-					array( '<br/>', '<br />', '<br>' ),
-					"\n",
-					(string) $address_html
-				)
-			);
-		}
-
-		$address = trim( $address );
-
-		return '' !== $address ? $address : __( 'N/A', 'wc-slack-order-alerts' );
+		return WC_Slack_Order_Fields::get_delivery_address( $order );
 	}
 
 	/**
@@ -557,125 +461,17 @@ final class WC_Slack_Notifier {
 	 * @return string
 	 */
 	private function get_meta_value( \WC_Order $order, array $keys ): string {
-		foreach ( $keys as $key ) {
-			$value = $order->get_meta( $key, true );
-
-			if ( is_scalar( $value ) && '' !== trim( (string) $value ) ) {
-				return (string) $value;
-			}
-		}
-
-		return '';
+		return WC_Slack_Order_Fields::get_first_meta_value( $order, $keys );
 	}
 
 	/**
-	 * Determine whether the order is a gift order.
+	 * Decode formatted WooCommerce HTML into plain text.
 	 *
-	 * @param \WC_Order $order Order object.
-	 * @return bool
-	 */
-	private function is_gift_order( \WC_Order $order ): bool {
-		$flag = $order->get_meta( '_marketco_is_gift', true );
-
-		if ( is_scalar( $flag ) && '' !== trim( (string) $flag ) ) {
-			$normalized = strtolower( trim( (string) $flag ) );
-
-			if ( in_array( $normalized, array( '1', 'yes', 'true', 'on' ), true ) ) {
-				return true;
-			}
-
-			if ( in_array( $normalized, array( '0', 'no', 'false', 'off' ), true ) ) {
-				return false;
-			}
-		}
-
-		$mode = $order->get_meta( '_marketco_delivery_mode', true );
-
-		if ( is_scalar( $mode ) && '' !== trim( (string) $mode ) ) {
-			return false !== stripos( (string) $mode, 'gift' );
-		}
-
-		return '' !== trim( (string) $order->get_meta( '_marketco_recipient_name', true ) )
-			|| '' !== trim( (string) $order->get_meta( '_marketco_recipient_address', true ) );
-	}
-
-	/**
-	 * Read gift recipient details from order meta.
-	 *
-	 * @param \WC_Order $order Order object.
-	 * @return array{name:string,phone:string,address:string}
-	 */
-	private function get_gift_recipient( \WC_Order $order ): array {
-		return array(
-			'name'    => trim( (string) $order->get_meta( '_marketco_recipient_name', true ) ),
-			'phone'   => trim( (string) $order->get_meta( '_marketco_recipient_phone', true ) ),
-			'address' => trim( (string) $order->get_meta( '_marketco_recipient_address', true ) ),
-		);
-	}
-
-	/**
-	 * Read a numeric order meta value, tolerating currency separators.
-	 *
-	 * @param \WC_Order $order Order object.
-	 * @param string    $key   Meta key.
-	 * @return float|null
-	 */
-	private function get_numeric_meta( \WC_Order $order, string $key ): ?float {
-		$value = $order->get_meta( $key, true );
-
-		if ( ! is_scalar( $value ) ) {
-			return null;
-		}
-
-		$value = trim( (string) $value );
-
-		if ( '' === $value ) {
-			return null;
-		}
-
-		$normalized = preg_replace( '/[^0-9.\-]/', '', $value );
-
-		if ( null === $normalized || '' === $normalized || ! is_numeric( $normalized ) ) {
-			return null;
-		}
-
-		return (float) $normalized;
-	}
-
-	/**
-	 * Normalize a plain-text or lightly formatted address meta value.
-	 *
-	 * @param string $value Raw address.
+	 * @param string $html HTML string.
 	 * @return string
 	 */
-	private function clean_address_meta( string $value ): string {
-		$value = str_replace(
-			array( '<br/>', '<br />', '<br>', "\r\n", "\r" ),
-			array( "\n", "\n", "\n", "\n", "\n" ),
-			$value
-		);
-
-		return trim( $this->decode( $value ) );
-	}
-
-	/**
-	 * Fall back to the order's shipping method title(s).
-	 *
-	 * @param \WC_Order $order Order object.
-	 * @return string
-	 */
-	private function get_shipping_method_title( \WC_Order $order ): string {
-		$names = array();
-
-		foreach ( $order->get_shipping_methods() as $method ) {
-			$name = (string) $method->get_name();
-
-			if ( '' !== trim( $name ) ) {
-				$names[] = $name;
-			}
-		}
-
-		return implode( ', ', $names );
+	private function decode( string $html ): string {
+		return WC_Slack_Order_Fields::decode( $html );
 	}
 
 	/**

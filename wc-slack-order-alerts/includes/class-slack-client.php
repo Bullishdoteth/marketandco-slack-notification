@@ -178,6 +178,107 @@ final class WC_Slack_Client {
 	}
 
 	/**
+	 * Send a payload to an explicitly supplied channel ID or Slack incoming webhook URL.
+	 *
+	 * @param string $target Target channel ID or https://hooks.slack.com/... webhook URL.
+	 * @param array  $payload Message payload (without channel).
+	 * @return array{success:bool,http:int,error:string,response:string}
+	 */
+	public function send_to_target( string $target, array $payload ): array {
+		$target = trim( $target );
+
+		if ( '' === $target ) {
+			$this->log_error( 'Cannot send Slack message: the target channel or webhook is empty.' );
+
+			return array(
+				'success'  => false,
+				'http'     => 0,
+				'error'    => 'missing_target',
+				'response' => __( 'Target channel or webhook is not configured.', 'wc-slack-order-alerts' ),
+			);
+		}
+
+		if ( 0 === stripos( $target, 'https://hooks.slack.com/' ) ) {
+			return $this->send_webhook( $target, $payload );
+		}
+
+		return $this->send_message( $target, $payload );
+	}
+
+	/**
+	 * Post a payload to a Slack incoming webhook URL.
+	 *
+	 * @param string $url     Webhook URL.
+	 * @param array  $payload Message payload.
+	 * @return array{success:bool,http:int,error:string,response:string}
+	 */
+	private function send_webhook( string $url, array $payload ): array {
+		$body = wp_json_encode( $payload );
+
+		if ( false === $body ) {
+			$this->log_error( 'Cannot JSON-encode the Slack webhook payload.' );
+
+			return array(
+				'success'  => false,
+				'http'     => 0,
+				'error'    => 'invalid_payload',
+				'response' => 'Unable to JSON-encode payload.',
+			);
+		}
+
+		$response = wp_remote_post(
+			$url,
+			array(
+				'timeout'  => 8,
+				'blocking' => true,
+				'headers'  => array( 'Content-Type' => 'application/json; charset=utf-8' ),
+				'body'     => $body,
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			$message = $response->get_error_message();
+			$this->log_error( sprintf( 'Slack webhook request failed (WP_Error): %s', $message ) );
+
+			return array(
+				'success'  => false,
+				'http'     => 0,
+				'error'    => 'wp_error',
+				'response' => $message,
+			);
+		}
+
+		$http_code = (int) wp_remote_retrieve_response_code( $response );
+		$raw_body  = trim( (string) wp_remote_retrieve_body( $response ) );
+		$snippet   = $this->truncate( $raw_body, 500 );
+
+		if ( 200 !== $http_code || 'ok' !== strtolower( $raw_body ) ) {
+			$error = 200 !== $http_code ? 'webhook_http_error' : 'webhook_error';
+			$this->log_error(
+				sprintf(
+					'Slack webhook error (HTTP %1$d): %2$s',
+					$http_code,
+					$snippet
+				)
+			);
+
+			return array(
+				'success'  => false,
+				'http'     => $http_code,
+				'error'    => $error,
+				'response' => $snippet,
+			);
+		}
+
+		return array(
+			'success'  => true,
+			'http'     => $http_code,
+			'error'    => '',
+			'response' => $raw_body,
+		);
+	}
+
+	/**
 	 * Retrieve a stored plugin setting, falling back to the legacy option name.
 	 *
 	 * @param string $key     Setting key.
@@ -213,6 +314,15 @@ final class WC_Slack_Client {
 	 */
 	public function get_bot_token(): string {
 		return trim( (string) $this->get_option( 'bot_token', '' ) );
+	}
+
+	/**
+	 * Read the dedicated daily dispatch channel ID or webhook URL.
+	 *
+	 * @return string
+	 */
+	public function get_dispatch_target(): string {
+		return trim( (string) $this->get_option( 'dispatch_channel', '' ) );
 	}
 
 	/**
@@ -309,6 +419,9 @@ final class WC_Slack_Client {
 			'missing_scope'          => __( 'The bot token lacks the required scope (missing_scope). Add chat:write and reinstall the app.', 'wc-slack-order-alerts' ),
 			'not_allowed_token_type' => __( 'This token type cannot post messages (not_allowed_token_type). Use a Bot User OAuth token.', 'wc-slack-order-alerts' ),
 			'missing_token'          => __( 'No bot token is saved. Add your xoxb- token and save the settings.', 'wc-slack-order-alerts' ),
+			'missing_target'         => __( 'No dispatch channel or webhook is saved. Configure it in the plugin settings.', 'wc-slack-order-alerts' ),
+			'webhook_http_error'     => __( 'The Slack incoming webhook returned a non-200 HTTP response.', 'wc-slack-order-alerts' ),
+			'webhook_error'          => __( 'The Slack incoming webhook rejected the message.', 'wc-slack-order-alerts' ),
 			'wp_error'               => __( 'The HTTP request could not be completed (network or WordPress HTTP API error).', 'wc-slack-order-alerts' ),
 			'invalid_response'       => __( 'Slack returned a response that was not valid JSON.', 'wc-slack-order-alerts' ),
 			'invalid_payload'        => __( 'The alert payload could not be JSON-encoded.', 'wc-slack-order-alerts' ),
@@ -328,7 +441,7 @@ final class WC_Slack_Client {
 
 		$details = isset( $result['response'] ) ? trim( (string) $result['response'] ) : '';
 
-		if ( '' !== $details && 'missing_token' !== $code ) {
+		if ( '' !== $details && ! in_array( $code, array( 'missing_token', 'missing_target' ), true ) ) {
 			$text .= ' ' . sprintf(
 				/* translators: %s: raw Slack API response snippet. */
 				__( 'Slack response: %s', 'wc-slack-order-alerts' ),

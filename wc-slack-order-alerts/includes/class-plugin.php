@@ -57,6 +57,13 @@ final class Plugin {
 	private ?WC_Slack_Review_Notifier $review_notifier = null;
 
 	/**
+	 * Daily dispatch REST API component.
+	 *
+	 * @var WC_Slack_Dispatch_API|null
+	 */
+	private ?WC_Slack_Dispatch_API $dispatch_api = null;
+
+	/**
 	 * Admin settings component.
 	 *
 	 * @var Admin_Settings|null
@@ -91,10 +98,12 @@ final class Plugin {
 	 */
 	private function load_dependencies(): void {
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-slack-client.php';
+		require_once WCSOA_PLUGIN_DIR . 'includes/class-order-fields.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-slack-notifier.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-product-request-notifier.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-order-status-notifier.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-review-notifier.php';
+		require_once WCSOA_PLUGIN_DIR . 'includes/class-dispatch-api.php';
 		require_once WCSOA_PLUGIN_DIR . 'includes/class-admin-settings.php';
 	}
 
@@ -118,8 +127,11 @@ final class Plugin {
 		$this->review_notifier = new WC_Slack_Review_Notifier( $this->client );
 		$this->review_notifier->register_hooks();
 
+		$this->dispatch_api = new WC_Slack_Dispatch_API( $this->client );
+		$this->dispatch_api->register_hooks();
+
 		if ( is_admin() ) {
-			$this->admin_settings = new Admin_Settings( $this->client, $this->product_notifier, $this->order_status_notifier, $this->review_notifier );
+			$this->admin_settings = new Admin_Settings( $this->client, $this->product_notifier, $this->order_status_notifier, $this->review_notifier, $this->dispatch_api );
 			$this->admin_settings->register_hooks();
 		}
 
@@ -161,5 +173,14 @@ final class Plugin {
 	 */
 	public function product_notifier(): WC_Slack_Product_Request_Notifier {
 		return $this->product_notifier;
+	}
+
+	/**
+	 * Access the daily dispatch REST API component.
+	 *
+	 * @return WC_Slack_Dispatch_API
+	 */
+	public function dispatch_api(): WC_Slack_Dispatch_API {
+		return $this->dispatch_api;
 	}
 }

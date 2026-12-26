@@ -43,6 +43,13 @@ final class Admin_Settings {
 	private ?WC_Slack_Review_Notifier $review_notifier;
 
 	/**
+	 * Daily dispatch REST API component.
+	 *
+	 * @var WC_Slack_Dispatch_API|null
+	 */
+	private ?WC_Slack_Dispatch_API $dispatch_api;
+
+	/**
 	 * Settings API option group.
 	 *
 	 * @var string
@@ -70,12 +77,14 @@ final class Admin_Settings {
 	 * @param WC_Slack_Product_Request_Notifier  $product_notifier     Product request notifier.
 	 * @param WC_Slack_Order_Status_Notifier|null $order_status_notifier Failed/cancelled order notifier.
 	 * @param WC_Slack_Review_Notifier|null       $review_notifier      Review notifier.
+	 * @param WC_Slack_Dispatch_API|null          $dispatch_api         Daily dispatch REST API.
 	 */
-	public function __construct( WC_Slack_Client $client, WC_Slack_Product_Request_Notifier $product_notifier, ?WC_Slack_Order_Status_Notifier $order_status_notifier = null, ?WC_Slack_Review_Notifier $review_notifier = null ) {
-		$this->client               = $client;
-		$this->product_notifier     = $product_notifier;
+	public function __construct( WC_Slack_Client $client, WC_Slack_Product_Request_Notifier $product_notifier, ?WC_Slack_Order_Status_Notifier $order_status_notifier = null, ?WC_Slack_Review_Notifier $review_notifier = null, ?WC_Slack_Dispatch_API $dispatch_api = null ) {
+		$this->client                = $client;
+		$this->product_notifier      = $product_notifier;
 		$this->order_status_notifier = $order_status_notifier;
-		$this->review_notifier      = $review_notifier;
+		$this->review_notifier       = $review_notifier;
+		$this->dispatch_api          = $dispatch_api;
 	}
 
 	/**
@@ -91,6 +100,7 @@ final class Admin_Settings {
 		add_action( 'wp_ajax_wcsoa_send_pr_test', array( $this, 'ajax_send_pr_test' ) );
 		add_action( 'wp_ajax_wcsoa_send_status_test', array( $this, 'ajax_send_status_test' ) );
 		add_action( 'wp_ajax_wcsoa_send_review_test', array( $this, 'ajax_send_review_test' ) );
+		add_action( 'wp_ajax_wcsoa_send_dispatch_test', array( $this, 'ajax_send_dispatch_test' ) );
 	}
 
 	/**
@@ -240,6 +250,21 @@ final class Admin_Settings {
 			array( $this, 'render_review_channels_field' ),
 			$this->page_slug,
 			'wcsoa_reviews'
+		);
+
+		add_settings_section(
+			'wcsoa_dispatch',
+			__( 'Daily Dispatch Pipeline (1:00 PM WAT)', 'wc-slack-order-alerts' ),
+			array( $this, 'render_dispatch_section_description' ),
+			$this->page_slug
+		);
+
+		add_settings_field(
+			'wcsoa_dispatch_channel',
+			__( 'Dispatch Channel ID or Webhook URL', 'wc-slack-order-alerts' ),
+			array( $this, 'render_dispatch_channel_field' ),
+			$this->page_slug,
+			'wcsoa_dispatch'
 		);
 	}
 
@@ -467,6 +492,33 @@ final class Admin_Settings {
 	}
 
 	/**
+	 * Render the daily dispatch section description.
+	 *
+	 * @return void
+	 */
+	public function render_dispatch_section_description(): void {
+		echo '<p>';
+		echo esc_html__( 'Configure the dedicated destination for the daily 1:00 PM WAT consolidated dispatch summary (for example #dispatch-orders). This is isolated from the real-time order alert channel.', 'wc-slack-order-alerts' );
+		echo '</p>';
+	}
+
+	/**
+	 * Render the dedicated dispatch channel/webhook field.
+	 *
+	 * @return void
+	 */
+	public function render_dispatch_channel_field(): void {
+		$settings = $this->get_settings();
+		$target   = isset( $settings['dispatch_channel'] ) ? (string) $settings['dispatch_channel'] : '';
+		?>
+		<input type="text" class="regular-text code" id="wcsoa_dispatch_channel" name="<?php echo esc_attr( WCSOA_OPTION ); ?>[dispatch_channel]" value="<?php echo esc_attr( $target ); ?>" spellcheck="false" />
+		<p class="description">
+			<?php esc_html_e( 'Enter the Slack Channel ID for #dispatch-orders (e.g. C0123456789) or a Slack incoming webhook URL (https://hooks.slack.com/services/...). Real-time order alerts continue using the channel configured above.', 'wc-slack-order-alerts' ); ?>
+		</p>
+		<?php
+	}
+
+	/**
 	 * Sanitize the settings array before it is stored.
 	 *
 	 * @param mixed $input Raw submitted value.
@@ -497,6 +549,13 @@ final class Admin_Settings {
 		$clean['review_enable']   = ( isset( $input['review_enable'] ) && 'yes' === $input['review_enable'] ) ? 'yes' : 'no';
 		$review_channels_raw      = isset( $input['review_channels'] ) ? (string) $input['review_channels'] : '';
 		$clean['review_channels'] = $this->sanitize_channels( $review_channels_raw );
+
+		$dispatch_raw = isset( $input['dispatch_channel'] ) ? trim( (string) $input['dispatch_channel'] ) : '';
+		if ( 0 === stripos( $dispatch_raw, 'https://hooks.slack.com/' ) ) {
+			$clean['dispatch_channel'] = esc_url_raw( $dispatch_raw );
+		} else {
+			$clean['dispatch_channel'] = sanitize_text_field( $dispatch_raw );
+		}
 
 		return $clean;
 	}
@@ -589,6 +648,15 @@ final class Admin_Settings {
 				<span class="spinner" id="wcsoa-review-test-spinner" style="float:none;margin-left:6px;"></span>
 			</p>
 			<div id="wcsoa-review-test-results" aria-live="polite"></div>
+
+			<h3><?php esc_html_e( 'Daily Dispatch Channel', 'wc-slack-order-alerts' ); ?></h3>
+			<p>
+				<button type="button" class="button button-primary" id="wcsoa-dispatch-test-button">
+					<?php esc_html_e( 'Send Dispatch Test Alert via Bot', 'wc-slack-order-alerts' ); ?>
+				</button>
+				<span class="spinner" id="wcsoa-dispatch-test-spinner" style="float:none;margin-left:6px;"></span>
+			</p>
+			<div id="wcsoa-dispatch-test-results" aria-live="polite"></div>
 		</div>
 		<?php
 	}
@@ -639,6 +707,13 @@ final class Admin_Settings {
 					'button'  => 'wcsoa-review-test-button',
 					'spinner' => 'wcsoa-review-test-spinner',
 					'output'  => 'wcsoa-review-test-results',
+				),
+				'dispatch' => array(
+					'action'  => 'wcsoa_send_dispatch_test',
+					'nonce'   => wp_create_nonce( 'wcsoa_dispatch_test_nonce' ),
+					'button'  => 'wcsoa-dispatch-test-button',
+					'spinner' => 'wcsoa-dispatch-test-spinner',
+					'output'  => 'wcsoa-dispatch-test-results',
 				),
 			),
 		);
@@ -851,6 +926,53 @@ final class Admin_Settings {
 		}
 
 		wp_send_json_success( array( 'results' => $this->run_test( $channels, 'review' ) ) );
+	}
+
+	/**
+	 * AJAX handler that sends a dispatch channel test message.
+	 *
+	 * @return void
+	 */
+	public function ajax_send_dispatch_test(): void {
+		check_ajax_referer( 'wcsoa_dispatch_test_nonce', 'nonce' );
+
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_send_json_error(
+				array( 'message' => __( 'You do not have permission to send Slack test alerts.', 'wc-slack-order-alerts' ) ),
+				403
+			);
+		}
+
+		$target = $this->client->get_dispatch_target();
+
+		if ( '' === $target ) {
+			wp_send_json_error(
+				array( 'message' => __( 'No dispatch channel or webhook is configured. Save your settings first.', 'wc-slack-order-alerts' ) ),
+				400
+			);
+		}
+
+		$payload = $this->dispatch_api
+			? $this->dispatch_api->build_test_payload( $target )
+			: $this->build_test_payload( $target );
+
+		$result = $this->client->send_to_target( $target, $payload );
+
+		wp_send_json_success(
+			array(
+				'results' => array(
+					array(
+						'channel' => $target,
+						'success' => ! empty( $result['success'] ),
+						'http'    => isset( $result['http'] ) ? (int) $result['http'] : 0,
+						'error'   => isset( $result['error'] ) ? (string) $result['error'] : '',
+						'message' => ! empty( $result['success'] )
+							? __( 'Test alert delivered successfully.', 'wc-slack-order-alerts' )
+							: $this->client->describe_error( $result ),
+					),
+				),
+			)
+		);
 	}
 
 	/**
